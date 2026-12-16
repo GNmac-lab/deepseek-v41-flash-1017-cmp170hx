@@ -8,8 +8,9 @@ The engine image is built from the projects below at the commits shown. `docker/
 build time, with two exceptions: [`patches/tc_moe_try/`](patches/tc_moe_try/) and
 [`patches/tc_moe_v2try/`](patches/tc_moe_v2try/) hold modified copies of Apache-2.0 tensor-core MoE kernels from
 Morrowmake/vllm-cmp170hx (licence text, origin and changes in each folder), and they stay Apache-2.0.
-[`patches/dsv41_variants/variants/dsv41_ce_ring.py`](patches/dsv41_variants/variants/dsv41_ce_ring.py) is a port of
-that project's copy-engine all-reduce and is Apache-2.0 as well. The image you build therefore contains
+[`patches/dsv41_variants/variants/dsv41_ce_ring.py`](patches/dsv41_variants/variants/dsv41_ce_ring.py) and
+[`patches/host_shm_all_reduce.py`](patches/host_shm_all_reduce.py) are ports of that project's copy-engine and
+host-staged `/dev/shm` all-reduces and are Apache-2.0 as well. The image you build therefore contains
 AGPL-3.0-only code (vllm-exl3 with this recipe's changes). If you let other people use a server built from it over
 a network, AGPL-3.0 section 13 requires you to offer them the corresponding source: this repository plus the
 upstream commits below.
