@@ -28,7 +28,12 @@ docker rm "$NAME" > /dev/null 2>&1 || true
 used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | paste -sd+ | bc)
 [ "$used" -gt 2000 ] && { echo "GPUs are busy ($used MiB in use): stop the other GPU process first"; exit 1; }
 
-if [ "$P2P" = 1 ]; then P2P_ENV=(-e NCCL_P2P_LEVEL=SYS); else P2P_ENV=(-e NCCL_P2P_DISABLE=1 -e NCCL_IGNORE_DISABLED_P2P=1); fi
+case "$P2P" in
+  1)      P2P_ENV=(-e NCCL_P2P_LEVEL=SYS) ;;
+  decode) P2P_ENV=(-e NCCL_P2P_LEVEL=PHB) ;;
+  0)      P2P_ENV=(-e NCCL_P2P_DISABLE=1 -e NCCL_IGNORE_DISABLED_P2P=1) ;;
+  *)      echo "P2P must be 1, decode, or 0"; exit 1 ;;
+esac
 mkdir -p "$CACHE_DIR/root-cache" "$CACHE_DIR/triton" "$CACHE_DIR/tilelang"
 # Each worker on its GPU's NUMA node when the host has several (NUMA_BIND=0 turns it off)
 NUMA=(); [ "${NUMA_BIND:-1}" = 1 ] && [ "$(ls -d /sys/devices/system/node/node[0-9]* | wc -l)" -gt 1 ] && NUMA=(--numa-bind)
@@ -49,7 +54,23 @@ COMMON_ENV=(
 case "$LAYOUT" in
   tp4)
     PAR=(--tensor-parallel-size 4 --pipeline-parallel-size 1)
-    LAYOUT_ENV=(-e VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
+    case "$P2P" in
+      1)
+        LAYOUT_ENV=(-e VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1)
+        ;;
+      decode)
+        # Multi-root-complex hosts without a common PCIe switch (e.g. dual-NBIO EPYC / dual-root Xeon):
+        # keep FlashInfer's write-only BAR1 P2P push rings for decode while keeping prefill on intra-bridge PHB + SHM.
+        LAYOUT_ENV=(-e VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1 -e DSV41_SPLIT=0 -e DSV41_SPLIT_CE=0 -e DSV41_PREFILL_CE=0)
+        : "${DSV41_VARIANTS=dsv41_topk_meta,dsv41_h2d_lean,dsv41_ragged_lean,dsv41_gate,dsv41_moe_try,dsv41_engram_prefetch,dsv41_mhc_pcfg,dsv41_moe_v2try,dsv41_prefill_pack}"
+        ;;
+      0)
+        # Host-memory TP4: disable CUDA-IPC collectives (FlashInfer PCIe IPC and dsv41_ce_ring) and use
+        # Morrowmake's POSIX /dev/shm CUDA-graph-capturable HostShmAllreduce for decode + NCCL SHM for prefill.
+        LAYOUT_ENV=(-e VLLM_HOST_ALLREDUCE=1 -e DSV41_SPLIT=0 -e DSV41_SPLIT_CE=0 -e DSV41_PREFILL_CE=0)
+        : "${DSV41_VARIANTS=dsv41_topk_meta,dsv41_h2d_lean,dsv41_ragged_lean,dsv41_gate,dsv41_moe_try,dsv41_engram_prefetch,dsv41_mhc_pcfg,dsv41_moe_v2try,dsv41_prefill_pack,dsv41_host_shm}"
+        ;;
+    esac
     # 16/20/28/32: decode steps that verify 3 drafts per request (DSV41_DYNK)
     GRAPHS='{"cudagraph_mode": "FULL_AND_PIECEWISE", "cudagraph_capture_sizes": [1,2,3,4,5,6,8,12,16,18,20,24,28,30,32,36,42,48]}'
     SCHED=(--async-scheduling)
